@@ -1,0 +1,262 @@
+% Mathematical formulations of the three models of the study:
+%   CP Optimizer (CP.py), OR-Tools CP-SAT (ortools_model.py), Hexaly (hexaly_native.py).
+% Notation: i = order/job, j = facility, u_ij = units of order i on facility j.
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage[margin=2.5cm]{geometry}
+\begin{document}
+
+\section{Sets and parameters}\label{sec:sets}
+\begin{tabular}{@{}ll@{}}
+$\mathcal{A},\ \mathcal{B}$ & orders of Agent A (tardiness) and Agent B (makespan); $\mathcal{N}=\mathcal{A}\cup\mathcal{B}$ \\
+$\mathcal{F}$ & facilities $j=1,\dots,m$ \\
+$\mathcal{D}$ & distribution centres $d=1,\dots,|\mathcal{D}|$ \\
+$\mathcal{C}_j$ & pre-booked Agent C jobs assigned to facility $j$ \\
+$\mathcal{V}_j=\mathcal{N}\cup\mathcal{C}_j$ & jobs sequenced on facility $j$, $n_j=|\mathcal{V}_j|$ \\
+$a_i$ & number of units of order $i\in\mathcal{N}$ \\
+$p_{ij}$ & processing time of one unit of $i$ on facility $j$ ($p_{cj}$: processing time of C job $c$) \\
+$\delta_i$ & due date of order $i\in\mathcal{A}$ \\
+$\bar C_c$ & fixed completion time of C job $c\in\mathcal{C}_j$ \\
+$s^j_{hk}$ & setup time on facility $j$ from job $h$ to job $k$; $s^j_{0k}$ from the initial state \\
+$\mathcal{C}=\bigcup_j\mathcal{C}_j$ & all pre-booked jobs; $\mathcal{J}=\mathcal{N}\cup\mathcal{C}$ all jobs \\
+$\tau_{dj}$ & transport time between facility $j$ and distribution centre $d$ \\
+\end{tabular}
+
+All three models minimise the same objective, $f=0.8\sum_{i\in\mathcal{A}}T_i+0.2\,C^B_{\max}$, where
+$T_i$ is the tardiness of order $i\in\mathcal{A}$ and $C^B_{\max}$ the latest arrival of an Agent B order at its
+distribution centre. All parts of an order are shipped through one distribution centre; setup times apply
+between directly consecutive jobs on a facility.
+
+\section*{Overview}
+{\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+ & CP Optimizer & OR-Tools CP-SAT & Hexaly \\
+\midrule
+Split $u_{ij}$ & integer variable & integer variable & $|U_{ij}|$, set variable (partition) \\
+Sequence & sequence variable + noOverlap & circuit + arc literals & list variable \\
+Start / end times & interval variables & integer variables & expressions (left-shifted) \\
+Distribution centre & integer $z_i$ (element) & one-hot $y_{id}$ & expression (best DC) \\
+$T_i$, $C^B_{\max}$ & variables & variables & expressions \\
+Objective & $0.8\sum T_i+0.2c_B$ & $\times 5$ (integer) & $0.8\sum T_i+0.2C^B_{\max}$ \\
+\bottomrule
+\end{tabular}}
+
+\section{CP Optimizer model (interval formulation)}\label{sec:cpo}
+Reference model of the study (CP.py), solved with IBM ILOG CP Optimizer.
+
+\subsection*{Decision variables}
+\begin{align*}
+x_{ij}&:\ \text{optional interval variable, part of job } i \text{ on facility } j,
+  && i\in\mathcal{J},\ j\in\mathcal{F},\\
+  &\quad \text{start, end}\in[0,20000],\ \text{length}\in[0,\ a_i p_{ij}]\\
+x_{0j}&:\ \text{dummy interval, present, start } 0,\ \text{length } 0 && j\in\mathcal{F}\\
+\sigma_j&:\ \text{sequence variable over } \{x_{0j}\}\cup\{x_{ij}: i\in\mathcal{J}\},\ \text{type of } x_{ij}=i && j\in\mathcal{F}\\
+u_{ij}&\in\{0,\dots,a_i\}\ \text{integer: units of order } i \text{ on facility } j && i\in\mathcal{N},\ j\in\mathcal{F}\\
+z_i&\in\{1,\dots,|\mathcal{D}|\}\ \text{integer: distribution centre of order } i && i\in\mathcal{N}\\
+T_i&\in\{0,\dots,50000\}\ \text{integer: tardiness} && i\in\mathcal{A}\\
+c_B&\in\{0,\dots,10000\}\ \text{integer: makespan of Agent B (incl.\ transport)}
+\end{align*}
+$\mathrm{pres}(x)$, $\mathrm{end}(x)$ and $\mathrm{length}(x)$ denote presence (0/1), end and length of an
+interval; an absent interval has end and length 0.
+
+\subsection*{Objective}
+\[
+\min\ 0.8\sum_{i\in\mathcal{A}}T_i+0.2\,c_B
+\]
+
+\subsection*{Constraints}
+Split quantities (Agent A and B orders):
+\begin{align}
+& p_{ij}\,u_{ij}\,\mathrm{pres}(x_{ij})=\mathrm{length}(x_{ij}) && \forall i\in\mathcal{N},\ j\in\mathcal{F} \label{c:length}\\
+& u_{ij}\ge \mathrm{pres}(x_{ij}),\qquad a_i\,\mathrm{pres}(x_{ij})\ge u_{ij} && \forall i\in\mathcal{N},\ j\in\mathcal{F} \label{c:presence}\\
+& \textstyle\sum_{j\in\mathcal{F}} u_{ij}\,\mathrm{pres}(x_{ij})=a_i && \forall i\in\mathcal{N} \label{c:sum}
+\end{align}
+Sequencing with sequence-dependent setup times:
+\begin{align}
+& \mathrm{noOverlap}\bigl(\sigma_j,\ (s^j_{hk}),\ \text{direct}\bigr) && \forall j\in\mathcal{F} \label{c:nooverlap}\\
+& \mathrm{first}(\sigma_j,\ x_{0j}) && \forall j\in\mathcal{F} \label{c:first}
+\end{align}
+Tardiness and makespan, with the transport time selected by $z_i$ (\texttt{element} expression):
+\begin{align}
+& T_i\ \ge\ \mathrm{end}(x_{ij})+\mathrm{pres}(x_{ij})\,\tau_{z_i j}-\delta_i && \forall i\in\mathcal{A},\ j\in\mathcal{F} \label{c:tard}\\
+& c_B\ \ge\ \mathrm{end}(x_{ij})+\mathrm{pres}(x_{ij})\,\tau_{z_i j} && \forall i\in\mathcal{B},\ j\in\mathcal{F} \label{c:cmax}
+\end{align}
+Pre-booked Agent C jobs, $c\in\mathcal{C}_j$ on its assigned facility $j$:
+\begin{align}
+& \mathrm{pres}(x_{cj})=1,\qquad \mathrm{end}(x_{cj})=\bar C_c,\qquad \mathrm{length}(x_{cj})=p_{cj} \label{c:prebooked}\\
+& \mathrm{pres}(x_{cj'})=0 && \forall j'\ne j \label{c:prebooked2}
+\end{align}
+
+(\ref{c:length})--(\ref{c:presence}) link the length of a part to its units and force at least one unit
+when the part is present; (\ref{c:sum}) distributes all units of an order. (\ref{c:nooverlap}) with
+\emph{direct} applies setup $s^j_{hk}$ only between directly consecutive present intervals, and
+(\ref{c:first}) puts the dummy first, so the first job on $j$ needs the initial setup $s^j_{0k}$. The setup
+matrix has $s^j_{kk}=s^j_{k0}=100$ (never used). Since an absent interval ends at 0,
+(\ref{c:tard})--(\ref{c:cmax}) only bind for parts that exist.
+
+\subsection*{Remarks}
+\begin{itemize}
+\item In the LNS/ALNS runs the fixed variables are added as constraints $u_{ij}=u_{ij}(s^*)$ and removed
+  after the iteration; $s^*$ is passed as starting point.
+\item Upper bounds (20000, 50000, 10000) are generous: no instance comes close to them.
+\end{itemize}
+
+\newpage
+\section{OR-Tools CP-SAT model (circuit formulation)}\label{sec:cpsat}
+Sets and parameters as in Section~\ref{sec:sets}. In addition, $H$ is a time horizon,
+\[
+H=\max_{c}\bar C_c+\sum_{i\in\mathcal{N}}\max_{j} a_i p_{ij}+3(|\mathcal{N}|+|\mathcal{C}|+1)+1,
+\]
+large enough to process every order completely after the last pre-booked job (3 = largest setup time).
+
+\subsection*{Decision variables}
+\begin{align*}
+x_{ij}&\in\{0,1\} && 1 \text{ if order } i \text{ has a part on facility } j, \quad i\in\mathcal{N},\ j\in\mathcal{F}\\
+u_{ij}&\in\{0,\dots,a_i\} && \text{units of order } i \text{ on facility } j\\
+S_{ij},\,E_{ij}&\in\{0,\dots,H\} && \text{start and end of the part of } i \text{ on } j\\
+y_{id}&\in\{0,1\} && 1 \text{ if order } i \text{ is shipped through distribution centre } d\\
+T_i&\in\{0,\dots,H+20\} && \text{tardiness of } i\in\mathcal{A}\\
+C^B&\in\{0,\dots,H+20\} && \text{makespan of Agent B (incl. transport)}\\
+\theta^j_{hk}&\in\{0,1\} && \text{arc literal: } k \text{ directly follows } h \text{ on facility } j,\quad h,k\in\{0\}\cup\mathcal{V}_j
+\end{align*}
+Node 0 is a dummy start node of every facility. A pre-booked job $c\in\mathcal{C}_j$ has the fixed interval
+$[\bar C_c-p_{cj},\ \bar C_c]$; we write $S_c$, $E_c$ for these constants and $x_{cj}=1$.
+
+\subsection*{Objective}
+\[
+\min\ 4\sum_{i\in\mathcal{A}}T_i + C^B \qquad\Bigl(=5\,f,\ \ f=0.8\sum_{i\in\mathcal{A}}T_i+0.2\,C^B\Bigr)
+\]
+CP-SAT needs integer coefficients, so the objective is scaled by 5; reported values are divided by 5.
+
+\subsection*{Constraints}
+Split quantities and durations:
+\begin{align}
+& x_{ij}\le u_{ij}\le a_i\,x_{ij} && \forall i\in\mathcal{N},\ j\in\mathcal{F} \label{s:presence}\\
+& \textstyle\sum_{j\in\mathcal{F}} u_{ij}=a_i && \forall i\in\mathcal{N} \label{s:sum}\\
+& E_{ij}=S_{ij}+p_{ij}\,u_{ij} && \forall i\in\mathcal{N},\ j\in\mathcal{F} \label{s:duration}\\
+& x_{ij}=0\ \Rightarrow\ S_{ij}=0 && \forall i\in\mathcal{N},\ j\in\mathcal{F} \label{s:absent}
+\end{align}
+Distribution centre, tardiness and makespan:
+\begin{align}
+& \textstyle\sum_{d\in\mathcal{D}} y_{id}=1 && \forall i\in\mathcal{N} \label{s:dc}\\
+& x_{ij}\wedge y_{id}\ \Rightarrow\ T_i\ge E_{ij}+\tau_{dj}-\delta_i && \forall i\in\mathcal{A},\ j\in\mathcal{F},\ d\in\mathcal{D} \label{s:tard}\\
+& x_{ij}\wedge y_{id}\ \Rightarrow\ C^B\ge E_{ij}+\tau_{dj} && \forall i\in\mathcal{B},\ j\in\mathcal{F},\ d\in\mathcal{D} \label{s:cmax}
+\end{align}
+Sequencing with sequence-dependent setups, for every facility $j$ (\textsc{AddCircuit} over the nodes
+$\{0\}\cup\mathcal{V}_j$):
+\begin{align}
+& \textsc{Circuit}\bigl(\{\theta^j_{hk}\}\bigr) \text{ with self-loops } \theta^j_{ii}=\neg x_{ij}\ (i\in\mathcal{N}) \label{s:circuit}\\
+& \theta^j_{0k}=1\ \Rightarrow\ S_{kj}\ge s^j_{0k} && \forall k\in\mathcal{V}_j \label{s:first}\\
+& \theta^j_{hk}=1\ \Rightarrow\ S_{kj}\ge E_{hj}+s^j_{hk} && \forall h\ne k\in\mathcal{V}_j \label{s:arc}\\
+& \textsc{NoOverlap}\bigl(\{[S_{ij},E_{ij}) \text{ optional on } x_{ij}\}_{i\in\mathcal{N}}\cup\{[S_c,E_c)\}_{c\in\mathcal{C}_j}\bigr) \label{s:nooverlap}
+\end{align}
+If no pre-booked job is assigned to $j$, the dummy node may also take a self-loop $\theta^j_{00}=e_j$
+(facility empty), with $e_j\Rightarrow \neg x_{ij}$ for all $i\in\mathcal{N}$.
+
+(\ref{s:presence}) links presence and quantity, so a present part has at least one unit;
+(\ref{s:circuit}) makes the present jobs of facility $j$ one cycle through the dummy node, i.e.\ a
+sequence starting at time 0; (\ref{s:first})--(\ref{s:arc}) add the setup time between directly
+consecutive jobs only (as \texttt{no\_overlap(..., is\_direct=True)} in CP Optimizer); arcs back to
+node 0 carry no constraint. (\ref{s:nooverlap}) is redundant and only strengthens propagation.
+
+\subsection*{Remarks}
+\begin{itemize}
+\item Same problem and objective as the CP Optimizer model (Section~\ref{sec:cpo}): interval variables with
+  \texttt{presence\_of} become the literals $x_{ij}$, the sequence variable with transition matrix
+  becomes the circuit with arc literals, and $z_i$ becomes the one-hot $y_{id}$.
+\item The DC choice and the tardiness are linearised with enforcement literals
+  (\textsc{OnlyEnforceIf}) instead of the \texttt{element} expression of the CP Optimizer model.
+\item Validated against the CP Optimizer optima and with the same independent schedule checker as
+  Hexaly (run\_hexaly.check).
+\item In the ALNS runs the fixed $u_{ij}$ are imposed by setting the variable domain to
+  $\{u_{ij}(s^*)\}$, and $s^*$ is passed as a solution hint.
+\end{itemize}
+
+\newpage
+\section{Hexaly model (set and list formulation)}
+
+\subsection*{Decision variables}
+\begin{align*}
+U_{ij} &\subseteq \{1,\dots,a_i\} && \text{set variable: units of order } i \text{ processed on facility } j,
+  \quad i\in\mathcal{N},\ j\in\mathcal{F}\\
+\pi^j &= (\pi^j_1,\dots,\pi^j_{n_j}) && \text{list variable: processing order of the jobs } \mathcal{V}_j \text{ on facility } j
+\end{align*}
+Start times, completion times, the distribution centre of each order, tardiness and makespan are
+\emph{not} decision variables; they are expressions of $S$ and $\pi$ (below).
+
+\subsection*{Constraints}
+\begin{align}
+& \{U_{i1},\dots,U_{im}\} \text{ is a partition of } \{1,\dots,a_i\}
+  && \forall i\in\mathcal{N} \label{eq:partition}\\
+& \pi^j \text{ is a permutation of } \mathcal{V}_j \quad (\text{list contains all } n_j \text{ jobs})
+  && \forall j\in\mathcal{F} \label{eq:perm}\\
+& R^j_k \le \bar C_{\pi^j_k} - p_{\pi^j_k j}
+  && \forall j\in\mathcal{F},\ k: \pi^j_k\in\mathcal{C}_j \label{eq:prebooked}
+\end{align}
+(\ref{eq:partition}) gives the split quantities $u_{ij}=|U_{ij}|$ with $\sum_{j} u_{ij}=a_i$ and
+$u_{ij}\ge 0$ by construction; (\ref{eq:prebooked}) requires the facility to be ready (previous job
+finished plus setup) before the fixed start of every pre-booked job.
+
+\subsection*{Expressions}
+Units and durations:
+\[
+u_{ij}=|U_{ij}|,\qquad
+q_{hj}=\begin{cases} p_{hj}\,u_{hj} & h\in\mathcal{N}\\ p_{hj} & h\in\mathcal{C}_j\end{cases}
+\]
+A job with $q_{hj}=0$ (order with no unit on $j$) is skipped: it takes no time and causes no setup.
+
+Last non-empty job up to position $k$ of $\pi^j$ ($\lambda^j_0=0$ means ``none yet''):
+\[
+\lambda^j_k=\begin{cases}\pi^j_k & q_{\pi^j_k j}>0\\ \lambda^j_{k-1} & \text{otherwise}\end{cases}
+\qquad k=1,\dots,n_j
+\]
+Ready time and completion time at position $k$ ($E^j_0=0$):
+\[
+R^j_k=\begin{cases} s^j_{0,\pi^j_k} & \lambda^j_{k-1}=0\\
+E^j_{k-1}+s^j_{\lambda^j_{k-1},\pi^j_k} & \text{otherwise}\end{cases}
+\qquad
+E^j_k=\begin{cases} E^j_{k-1} & q_{\pi^j_k j}=0\\
+\bar C_{\pi^j_k} & \pi^j_k\in\mathcal{C}_j\\
+R^j_k+q_{\pi^j_k j} & \text{otherwise}\end{cases}
+\]
+Every job starts as early as possible after its predecessor and the setup (optimal for a regular
+objective once the sequences are fixed). Completion of order $i$ on facility $j$, with $k_{ij}$ the
+position of $i$ in $\pi^j$:
+\[
+c_{ij}=E^j_{k_{ij}} \quad\text{if } u_{ij}>0 .
+\]
+Arrival of order $i$: all its parts are shipped through one distribution centre, the one that minimises
+the arrival time,
+\[
+\Lambda_i=\min_{d\in\mathcal{D}}\ \max_{j\in\mathcal{F}:\,u_{ij}>0}\ \bigl(c_{ij}+\tau_{dj}\bigr)
+\qquad i\in\mathcal{N}.
+\]
+Tardiness and makespan:
+\[
+T_i=\max\{0,\ \Lambda_i-\delta_i\}\quad(i\in\mathcal{A}),\qquad
+C^{B}_{\max}=\max_{i\in\mathcal{B}}\Lambda_i .
+\]
+
+\subsection*{Objective}
+\[
+\min\ f = 0.8\sum_{i\in\mathcal{A}} T_i + 0.2\,C^{B}_{\max}
+\]
+
+\subsection*{Remarks}
+\begin{itemize}
+\item Same problem as the CP Optimizer model (Section~\ref{sec:cpo}): split quantities $u_{ij}$, sequence-dependent setups (only between
+  directly consecutive non-empty jobs, as \texttt{no\_overlap(..., is\_direct=True)}), fixed Agent C
+  jobs, one distribution centre per order, objective $0.8\sum T_i+0.2C^B_{\max}$.
+\item The CP Optimizer model's variables $z_i$ (distribution centre), start times, $T_i$ and $c_B$ are replaced by
+  expressions. Choosing the arrival-minimising centre and left-shifted start times is exact, because
+  $f$ is non-decreasing in every arrival time.
+\item The partition (\ref{eq:partition}) removes the constraint $\sum_j u_{ij}=a_i$, so the local search
+  never has to repair it; every order appears in every facility list, so moving units between
+  facilities does not change any list.
+\item No time horizon or artificial upper bounds on $T_i$ or $C^B_{\max}$.
+\item Start solution: on every facility the C jobs first (by $\bar C_c$), then all orders; each order
+  completely on one facility, round robin.
+\end{itemize}
+
+\end{document}
