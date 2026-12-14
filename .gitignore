@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+results_*.txt
+small.xlsx
+medium.xlsx
+large.xlsx
