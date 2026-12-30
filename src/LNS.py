@@ -21,15 +21,24 @@ Fixed u_i_j keep their incumbent values. All other variables (intervals, sequenc
 tardiness, makespan) stay free and are re-optimised by CP Optimizer, starting from
 the incumbent. A neighbour is accepted when it is at least as good as the incumbent.
 
-Stops at time_limit, max_iterations or after `patience` consecutive non-improving
-iterations, whichever comes first (patience=None disables the rule).
+Stops at time_limit (1800 s) or max_iterations (500), whichever comes first. lns() also has an
+optional `patience` stop (after that many consecutive non-improving iterations); it is disabled
+(None) in every reported run.
+
+Settings of the reported runs (LNS_SETTINGS): 500 iterations, 1800 s, seed 0, no patience.
+    sub-limited runs ("ALNS sub"):     every neighbourhood solve at most 5 s (small),
+                                       10 s (medium), 60 s (large)  -> default of this script
+    runs without a sub-solve limit:    --sub 1800 (a solve may use the whole remaining time)
 
 Usage: python LNS.py [small|medium|large ...] [--append] [--sub SECONDS] [--out FILE]
                     [--destroy random|cmax_machine|max_tardiness|targeted|
                                                                     cmax_tardiness|alns|alns_cap]
-    --sub  overrides sub_time_limit for every selected size class
+    --sub  overrides sub_time_limit for every selected size class (e.g. --sub 1800 = no sub limit)
     --out  results file (default results_lns.txt)
     --destroy  destroy operator (default random)
+Examples: python LNS.py --destroy alns              ALNS with sub-solve limits 5/10/60 s
+          python LNS.py --destroy alns --sub 1800   ALNS without a sub-solve limit
+          python LNS.py --sub 1800                  LNS random without a sub-solve limit
 """
 import csv
 import sys
@@ -51,13 +60,15 @@ ALNS_SEGMENT = 25  # Iterations between weight updates
 ALNS_REACTION = 0.1  # Weight of the last segment in the update
 ALNS_MIN_PROB = 0.1  # Lower bound on every operator's selection probability
 TARGETED_MAX_FREE = 0.5  # alns_cap: max share of u_i_j a targeted destroy may leave free
-# Per size class. LNS stops at time_limit (s), max_iterations or after patience non-improving
-# iterations, whichever comes first; every neighbourhood solve gets at most sub_time_limit (s).
-# patience and sub_time_limit chosen from the 500-iteration pilot (lns_pilot.py, lns_report.xlsx).
+# Per size class. LNS stops at time_limit (s) or max_iterations, whichever comes first; every
+# neighbourhood solve gets at most sub_time_limit (s). The sub-solve limits were derived from the
+# repair times of the pilot run without a sub-solve limit (lns_pilot.py): 99% of the repairs took
+# at most 0.5 s (small), 2.9 s (medium) and 26 s (large); the limits cover 100% / 99.99% / 99.8%
+# of all repairs. patience=None: no stop on non-improving iterations (as in all reported runs).
 LNS_SETTINGS = {
-    "small": {"time_limit": 1800, "max_iterations": 500, "patience": 200, "sub_time_limit": 5},
-    "medium": {"time_limit": 1800, "max_iterations": 500, "patience": 200, "sub_time_limit": 10},
-    "large": {"time_limit": 1800, "max_iterations": 500, "patience": 200, "sub_time_limit": 60},
+    "small": {"time_limit": 1800, "max_iterations": 500, "patience": None, "sub_time_limit": 5},
+    "medium": {"time_limit": 1800, "max_iterations": 500, "patience": None, "sub_time_limit": 10},
+    "large": {"time_limit": 1800, "max_iterations": 500, "patience": None, "sub_time_limit": 60},
 }
 
 
